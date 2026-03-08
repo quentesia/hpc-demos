@@ -1,0 +1,154 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{float}
+
+\lstset{
+    language=C++,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue},
+    commentstyle=\color{gray},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    breaklines=true,
+    frame=single,
+    tabsize=4
+}
+
+\title{\textbf{Programming Assignment \#2 }\\ \large COMPSCI 557 --- Spring 2026}
+\author{Akash Bhat}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ============================================================
+\section{System Configuration}
+% ============================================================
+
+\begin{itemize}
+    \item \textbf{CPU:} {TODO}
+    \item \textbf{RAM:} {TODO}
+    \item \textbf{OS:} {TODO}
+    \item \textbf{Compiler:} g++
+\end{itemize}
+
+% ============================================================
+\section{Compilation and Execution}
+% ============================================================
+
+All code was compiled and run via the command line. A \texttt{Makefile} was used for compilation:
+
+\begin{lstlisting}[language=make]
+CXX = g++
+CXXFLAGS = -O3 -fopenmp
+solver: *.cpp
+    $(CXX) $(CXXFLAGS) -o solver *.cpp
+\end{lstlisting}
+
+Serial runs used \texttt{OMP\_NUM\_THREADS=1 ./solver}, and parallel runs used \texttt{OMP\_NUM\_THREADS=16 ./solver} (all available threads). Additionally, runs with \texttt{OMP\_NUM\_THREADS=4} were included, as benchmarking revealed 4 threads to be the optimal thread count for this bandwidth-bound workload---beyond 4 threads the memory bus is saturated and additional threads only add synchronization
+overhead.
+
+I modified the write operation to take in a command line arguement so that I could manually specify when it should write (i.e. only when I'm comparing it with the original).
+Correctness was verified by running with image output enabled (\texttt{./solver write}) and comparing the generated \texttt{.pgm} files against reference output using \texttt{diff}.
+
+The Makefile can be used for every operation specified throughout.
+
+% ============================================================
+\section{Task 1: Timing Individual Kernels}
+% ============================================================
+
+Each kernel call within the Conjugate Gradients loop was instrumented using the \texttt{Timer} class. Separate \texttt{Timer} objects were created for each kernel invocation, defined in \texttt{main.cpp} with corresponding \texttt{extern} declarations in \texttt{ConjugateGradients.cpp}. Inside the loop, \texttt{Restart()} and \texttt{Pause()} were used to accumulate time across all iterations, and \texttt{Print()} was called at termination to report cumulative times.
+
+\subsection{Original (Unmerged) Kernel Timings}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+ComputeLaplacian (Line 6)   & {TODO} & {TODO} & {TODO} \\
+InnerProduct (Line 6)       & {TODO} & {TODO} & {TODO} \\
+Saxpy (Line 8)              & {TODO} & {TODO} & {TODO} \\
+Norm (Line 8)               & {TODO} & {TODO} & {TODO} \\
+Saxpy (Line 9/12)           & {TODO} & {TODO} & {TODO} \\
+Copy (Line 13)              & {TODO} & {TODO} & {TODO} \\
+InnerProduct (Line 13)      & {TODO} & {TODO} & {TODO} \\
+Saxpy \#1 (Line 16)         & {TODO} & {TODO} & {TODO} \\
+Saxpy \#2 (Line 16)         & {TODO} & {TODO} & {TODO} \\
+\midrule
+\textbf{Sum of kernels}     & {TODO} & {TODO} & {TODO} \\
+\textbf{Total CG time}      & {TODO} & {TODO} & {TODO} \\
+\bottomrule
+\end{tabular}
+\caption{Cumulative kernel timings for the original (unmerged) implementation.}
+\end{table}
+
+% ============================================================
+\section{Task 2: Merged Kernels}
+% ============================================================
+
+Four kernel merges were implemented, each in a separate \texttt{.h}/\texttt{.cpp} pair included in the project via \texttt{\#include} in \texttt{ConjugateGradients.cpp}.
+
+\begin{itemize}
+    \item \textbf{LaplacianInnerProduct (Line 6):} Merged \texttt{ComputeLaplacian(p, z)} and \texttt{InnerProduct(p, z)} into one loop, eliminating a re-read of both arrays. Implemented in \texttt{LaplacianInnerProduct.cpp/.h}.
+
+    \item \textbf{SaxpyNorm (Line 8):} Merged \texttt{Saxpy(z, r, r, -alpha)} and \texttt{Norm(r)} into one loop with \texttt{reduction(max:result)}. Specialized to write back to the input array directly. Implemented in \texttt{SaxpyNorm.cpp/.h}.
+
+    \item \textbf{Copy + InnerProduct simplification (Line 13):} Since \texttt{Copy(r, z)} makes \texttt{z} identical to \texttt{r}, the subsequent \texttt{InnerProduct(z, r)} was replaced with \texttt{InnerProduct(r, r)}, eliminating the \texttt{Copy} entirely.
+
+    \item \textbf{DoubleSaxpy (Line 16):} Merged two consecutive \texttt{Saxpy} calls that both read \texttt{p} into a single loop, reading \texttt{p} once. Implemented in \texttt{DoubleSaxpy.cpp/.h}.
+\end{itemize}
+
+\subsection{Merged Kernel Timings}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+LaplacianInnerProduct (Line 6)  & {TODO} & {TODO} & {TODO} \\
+SaxpyNorm (Line 8)              & {TODO} & {TODO} & {TODO} \\
+Saxpy (Line 9/12)               & {TODO} & {TODO} & {TODO} \\
+InnerProduct (Line 13)          & {TODO} & {TODO} & {TODO} \\
+DoubleSaxpy (Line 16)           & {TODO} & {TODO} & {TODO} \\
+\midrule
+\textbf{Sum of kernels}         & {TODO} & {TODO} & {TODO} \\
+\textbf{Total CG time}          & {TODO} & {TODO} & {TODO} \\
+\bottomrule
+\end{tabular}
+\caption{Cumulative kernel timings for the merged implementation.}
+\end{table}
+
+\subsection{Comparison}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+& \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+Original total CG time  & {TODO} & {TODO} & {TODO} \\
+Merged total CG time    & {TODO} & {TODO} & {TODO} \\
+Improvement             & {TODO} & {TODO} & {TODO} \\
+\bottomrule
+\end{tabular}
+\caption{Overall performance comparison.}
+\end{table}
+
+% ============================================================
+\section{Observations}
+% ============================================================
+
+\begin{itemize}
+    \item {TODO}
+    \item {TODO}
+    \item {TODO}
+\end{itemize}
+
+\end{document}
