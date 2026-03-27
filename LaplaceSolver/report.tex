@@ -18,7 +18,7 @@
     tabsize=4
 }
 
-\title{\textbf{Programming Assignment \#2 }\\ \large COMPSCI 557 --- Spring 2026}
+\title{\textbf{Programming Assignment \#3 }\\ \large COMPSCI 557 --- Spring 2026}
 \author{Akash Bhat}
 \date{\today}
 
@@ -34,110 +34,104 @@
     \item \textbf{RAM:} 32 GB DDR5-4800 (Peak Bandwidth: 76.8 GB/s)
     \item \textbf{OS:} Pop!\_OS (based on Ubuntu 22.04 LTS)
     \item \textbf{Compiler:} g++
+    \item \textbf{MKL Version:} Intel MKL 2020.4.304 (installed via \texttt{intel-mkl} Ubuntu package)
 \end{itemize}
 
 % ============================================================
 \section{Compilation and Execution}
 % ============================================================
 
-All code was compiled and run via the command line. A \texttt{Makefile} was used for compilation:
+All code was compiled and run via the command line. The following command was used for compilation with MKL:
 
 \begin{lstlisting}[language=make]
-CXX = g++
-CXXFLAGS = -O3 -fopenmp
-solver: *.cpp
-    $(CXX) $(CXXFLAGS) -o solver *.cpp
+g++ -fopenmp -O3 *.cpp -o solver \
+    -I/usr/include/mkl \
+    -lmkl_intel_lp64 -lmkl_gnu_thread -lmkl_core \
+    -lgomp -lpthread -lm -ldl
 \end{lstlisting}
 
-Serial runs used \texttt{OMP\_NUM\_THREADS=1 ./solver}, and parallel runs used \texttt{OMP\_NUM\_THREADS=16 ./solver} (all available threads). Additionally, runs with \texttt{OMP\_NUM\_THREADS=4} were included, as benchmarking revealed 4 threads to be the optimal thread count for this bandwidth-bound workload---beyond 4 threads the memory bus is saturated and additional threads only add synchronization overhead.
+To compile without MKL (for baseline comparison), the macro \texttt{DO\_NOT\_USE\_MKL} was defined:
 
-I modified the write operation to take in a command line arguement so that I could manually specify when it should write (i.e. only when I'm comparing it with the original).
-Correctness was verified by running with image output enabled (\texttt{./solver write}) and comparing the generated \texttt{.pgm} files against reference output using \texttt{diff}.
+\begin{lstlisting}[language=make]
+g++ -fopenmp -O3 -DDO_NOT_USE_MKL *.cpp -o solver_nomkl
+\end{lstlisting}
 
-The Makefile can be used for every operation specified throughout.
-
-% ============================================================
-\section{Task 1: Timing Individual Kernels}
-% ============================================================
-
-Each kernel call within the Conjugate Gradients loop was instrumented using the \texttt{Timer} class. Separate \texttt{Timer} objects were created for each kernel invocation, defined in \texttt{main.cpp} with corresponding \texttt{extern} declarations in \texttt{ConjugateGradients.cpp}. Inside the loop, \texttt{Restart()} and \texttt{Pause()} were used to accumulate time across all iterations, and \texttt{Print()} was called at termination to report cumulative times.
-
-\subsection{Original (Unmerged) Kernel Timings}
-
-\begin{table}[H]
-\centering
-\begin{tabular}{lrrr}
-\toprule
-\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
-\midrule
-ComputeLaplacian (Line 6)   & 2164.00 & 2129.33 & 1095.20 \\
-InnerProduct (Line 6)       & 2198.77 & 1030.79 & 728.23 \\
-Saxpy (Line 8)              & 1651.85 & 2261.27 & 1707.63 \\
-Norm (Line 8)               & 3850.19 & 1001.93 & 1074.17 \\
-Saxpy (Line 9/12)           & 7.46 & 23.89 & 7.72 \\
-Copy (Line 13)              & 1367.66 & 1652.67 & 741.17 \\
-InnerProduct (Line 13)      & 2131.50 & 1616.55 & 734.57 \\
-Saxpy \#1 (Line 16)         & 1587.47 & 2570.79 & 1669.14 \\
-Saxpy \#2 (Line 16)         & 1563.14 & 1851.72 & 1646.79 \\
-\midrule
-\textbf{Sum of kernels}     & 16522.04 & 14138.94 & 9404.62 \\
-\textbf{Total CG time}      & 16623.00 & 14190.50 & 9445.54 \\
-\bottomrule
-\end{tabular}
-\caption{Cumulative kernel timings for the original (unmerged) implementation.}
-\end{table}
+Correctness was verified by confirming that the residual norm values reported during execution are consistent between the MKL and hand-coded implementations.
 
 % ============================================================
-\section{Task 2: Merged Kernels}
+\section{Kernels Replaced with MKL}
 % ============================================================
 
-Four kernel merges were implemented, each in a separate \texttt{.h}/\texttt{.cpp} pair included in the project via \texttt{\#include} in \texttt{ConjugateGradients.cpp}.
+The following kernels were replaced with MKL BLAS Level 1 equivalents, using the \texttt{\#ifdef DO\_NOT\_USE\_MKL} pattern established in the provided code.
 
 \begin{itemize}
-    \item \textbf{LaplacianInnerProduct (Line 6):} Merged \texttt{ComputeLaplacian(p, z)} and \texttt{InnerProduct(p, z)} into one loop, eliminating a re-read of both arrays. Implemented in \texttt{LaplacianInnerProduct.cpp/.h}.
-
-    \item \textbf{SaxpyNorm (Line 8):} Merged \texttt{Saxpy(z, r, r, -alpha)} and \texttt{Norm(r)} into one loop with \texttt{reduction(max:result)}. Specialized to write back to the input array directly. Implemented in \texttt{SaxpyNorm.cpp/.h}.
-
-    \item \textbf{Copy + InnerProduct simplification (Line 13):} Since \texttt{Copy(r, z)} makes \texttt{z} identical to \texttt{r}, the subsequent \texttt{InnerProduct(z, r)} was replaced with \texttt{InnerProduct(r, r)}, eliminating the \texttt{Copy} entirely.
-
-    \item \textbf{DoubleSaxpy (Line 16):} Merged two consecutive \texttt{Saxpy} calls that both read \texttt{p} into a single loop, reading \texttt{p} once. Implemented in \texttt{DoubleSaxpy.cpp/.h}.
+    \item Replaced \texttt{Copy()} with \texttt{cblas\_scopy}.
+    \item Replaced \texttt{InnerProduct()} with \texttt{cblas\_sdot}.
+    \item Replaced \texttt{Norm()} with \texttt{cblas\_isamax}.
 \end{itemize}
 
-\subsection{Merged Kernel Timings}
+% ============================================================
+\section{Correctness Verification}
+% ============================================================
 
 \begin{table}[H]
 \centering
-\begin{tabular}{lrrr}
+\begin{tabular}{lrr}
 \toprule
-\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\textbf{Iteration} & \textbf{Hand-coded} & \textbf{MKL} \\
 \midrule
-LaplacianInnerProduct (Line 6)  & 6260.29 & 3325.52 & 1814.52 \\
-SaxpyNorm (Line 8)              & 5057.30 & 1795.72 & 1468.29 \\
-Saxpy (Line 9/12)               & 7.52 & 7.05 & 3.97 \\
-InnerProduct (Line 13)          & 2057.81 & 903.27 & 585.41 \\
-DoubleSaxpy (Line 16)           & 2742.14 & 2047.74 & 1536.80 \\
-\midrule
-\textbf{Sum of kernels}         & 16125.06 & 8079.30 & 5408.99 \\
-\textbf{Total CG time}          & 16222.70 & 8132.24 & 5439.59 \\
+0  & 1.000000 & 1.000000 \\
+1  & 0.720741 & 0.720739 \\
+7  & 0.0423406 & 0.0423384 \\
+15 & 0.00810946 & 0.00810887 \\
+23 & 0.00102262 & 0.00102260 \\
+Final & 0.000850818 & 0.000850733 \\
 \bottomrule
 \end{tabular}
-\caption{Cumulative kernel timings for the merged implementation.}
+\caption{Residual norm comparison across selected iterations.}
 \end{table}
 
-\subsection{Comparison}
+There are small differences due to the nature of floating point operations but these are minor enough to mention consistency.
+% ============================================================
+\section{Timing Results}
+% ============================================================
+
+Benchmarks were run with both single-threaded (\texttt{OMP\_NUM\_THREADS=1}, \texttt{MKL\_NUM\_THREADS=1}) and multi-threaded (16 threads) configurations. All times are cumulative across 23 CG iterations.
+
+\subsection{Single-Threaded (1 Thread)}
 
 \begin{table}[H]
 \centering
 \begin{tabular}{lrrr}
 \toprule
-& \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\textbf{Kernel} & \textbf{Hand-coded (ms)} & \textbf{MKL (ms)} & \textbf{Change} \\
 \midrule
-Original total CG time  & 16623.00 & 14190.50 & 9445.54 \\
-Merged total CG time    & 16222.70 & 8132.24 & 5439.59 \\
-Improvement             & 2.4\% & 42.7\% & 42.4\% \\
+Copy              & 169.19 & 159.19 & $-$6\% \\
+InnerProduct      & 467.01 & 252.22 & $-$46\% \\
+Norm              & 413.12 & 121.69 & $-$71\% \\
+Laplacian (given) & 1833.88 & 1783.81 & $-$3\% \\
+Saxpy (given)     & 342.33 & 280.40 & $-$18\% \\
 \bottomrule
 \end{tabular}
-\caption{Overall performance comparison.}
+\caption{Single-threaded cumulative kernel timings: hand-coded vs.\ MKL.}
+\end{table}
+
+\subsection{Multi-Threaded (16 Threads)}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Kernel} & \textbf{Hand-coded (ms)} & \textbf{MKL (ms)} & \textbf{Change} \\
+\midrule
+Copy              & 136.25 & 87.98  & $-$35\% \\
+InnerProduct      & 237.79 & 217.19 & $-$9\% \\
+Norm              & 111.35 & 49.73  & $-$55\% \\
+Laplacian (given) & 761.63 & 839.31 & $+$10\% \\
+Saxpy (given)     & 309.09 & 195.89 & $-$37\% \\
+\bottomrule
+\end{tabular}
+\caption{Multi-threaded (16 threads) cumulative kernel timings: hand-coded vs.\ MKL.}
 \end{table}
 
 % ============================================================
@@ -145,10 +139,9 @@ Improvement             & 2.4\% & 42.7\% & 42.4\% \\
 % ============================================================
 
 \begin{itemize}
-    \item What I found most interesting was that there is virtually no difference in the ConjugateGradients runtime for the single-threaded version. This is because on a single thread, the extra memory pass is cheap as there will be no thrashing and the array remains in the cache. With multiple threads, there is cache contention resulting in data eviction and refetching.
-    \item On the original version, Saxpy did not use pragma for parallelization and this resulted in a worse runtime when forcing multithreading and running it. After addressing this and using it in the merged versions, there are significant improvements to this.
-    \item 4 threads consistently outperformed 16 threads across both versions. Since the workload is memory bandwidth bound, 4 threads are sufficient to saturate the memory bus; additional threads only add synchronization overhead with no bandwidth left to exploit.
-        
+    \item \textbf{Single-threaded, MKL wins across the board.} When both implementations run on a single thread, MKL consistently outperforms the hand-coded versions --- most dramatically for Norm ($-$71\%) and InnerProduct ($-$46\%). This demonstrates that MKL's internal SIMD optimizations (AVX/AVX2/AVX-512) provide significant speedups over compiler-generated code, even without multithreading.
+
+    \item \textbf{Multi-threaded, MKL still wins on most kernels.} With 16 threads, MKL maintains advantages on Copy ($-$35\%), Norm ($-$55\%), Saxpy ($-$37\%), and InnerProduct ($-$9\%). The margins narrow for InnerProduct because OpenMP parallelism in the hand-coded version helps close the gap that SIMD alone provided to MKL in the single-threaded case.
 \end{itemize}
 
 \end{document}

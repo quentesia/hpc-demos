@@ -10,6 +10,9 @@
 
 extern Timer timerLaplacian;
 extern Timer timerSaxpy;
+extern Timer timerCopy;
+extern Timer timerInnerProduct;
+extern Timer timerNorm;
 
 void ConjugateGradients(
     CSRMatrix& matrix,
@@ -24,16 +27,16 @@ void ConjugateGradients(
     // Algorithm : Line 2
     timerLaplacian.Restart(); ComputeLaplacian(matrix, x, z); timerLaplacian.Pause();
     Saxpy(z, f, r, -1);
-    float nu = Norm(r);
+    timerNorm.Restart(); float nu = Norm(r); timerNorm.Pause();
 
     // Algorithm : Line 3
     if (nu < nuMax) return;
 
     // Algorithm : Line 4
-    Copy(r, p);
+    timerCopy.Restart(); Copy(r, p); timerCopy.Pause();
     ForwardSubstitution(L, &p[0][0][0]);
     BackwardSubstitution(L, &p[0][0][0]);
-    float rho=InnerProduct(p, r);
+    timerInnerProduct.Restart(); float rho=InnerProduct(p, r); timerInnerProduct.Pause();
         
     // Beginning of loop from Line 5
     for(int k=0;;k++)
@@ -42,14 +45,14 @@ void ConjugateGradients(
 
         // Algorithm : Line 6
         timerLaplacian.Restart(); ComputeLaplacian(matrix, p, z); timerLaplacian.Pause();
-        float sigma=InnerProduct(p, z);
+        timerInnerProduct.Restart(); float sigma=InnerProduct(p, z); timerInnerProduct.Pause();
 
         // Algorithm : Line 7
         float alpha=rho/sigma;
 
         // Algorithm : Line 8
         timerSaxpy.Restart(); Saxpy(z, r, -alpha); timerSaxpy.Pause();
-        nu=Norm(r);
+        timerNorm.Restart(); nu=Norm(r); timerNorm.Pause();
 
         // Algorithm : Lines 9-12
         if (nu < nuMax || k == kMax) {
@@ -60,10 +63,10 @@ void ConjugateGradients(
         }
 
         // Algorithm : Line 13
-        Copy(r, z);
+        timerCopy.Restart(); Copy(r, z); timerCopy.Pause();
         ForwardSubstitution(L, &z[0][0][0]);
         BackwardSubstitution(L, &z[0][0][0]);
-        float rho_new = InnerProduct(z, r);
+        timerInnerProduct.Restart(); float rho_new = InnerProduct(z, r); timerInnerProduct.Pause();
 
         // Algorithm : Line 14
         float beta = rho_new/rho;

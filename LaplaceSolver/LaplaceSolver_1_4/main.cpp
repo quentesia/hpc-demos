@@ -5,6 +5,9 @@
 
 Timer timerLaplacian;
 Timer timerSaxpy;
+Timer timerCopy;
+Timer timerInnerProduct;
+Timer timerNorm;
 
 int main(int argc, char *argv[])
 {
@@ -42,9 +45,13 @@ int main(int argc, char *argv[])
     // Call Conjugate Gradients algorithm
     {	
     timerLaplacian.Reset(); timerSaxpy.Reset();
+    timerCopy.Reset(); timerInnerProduct.Reset(); timerNorm.Reset();
     ConjugateGradients(matrix, L, x, f, p, r, z, true);
     timerLaplacian.Print("Total Laplacian Time : ");
     timerSaxpy.Print("Total Saxpy Time : ");
+    timerCopy.Print("Total Copy Time : ");
+    timerInnerProduct.Print("Total InnerProduct Time : ");
+    timerNorm.Print("Total Norm Time : ");
     }
 
     return 0;

@@ -1,0 +1,154 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{float}
+
+\lstset{
+    language=C++,
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue},
+    commentstyle=\color{gray},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    breaklines=true,
+    frame=single,
+    tabsize=4
+}
+
+\title{\textbf{Programming Assignment \#2 }\\ \large COMPSCI 557 --- Spring 2026}
+\author{Akash Bhat}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ============================================================
+\section{System Configuration}
+% ============================================================
+
+\begin{itemize}
+    \item \textbf{CPU:} 12th Gen Intel Core i5-12500H (16 CPUs)
+    \item \textbf{RAM:} 32 GB DDR5-4800 (Peak Bandwidth: 76.8 GB/s)
+    \item \textbf{OS:} Pop!\_OS (based on Ubuntu 22.04 LTS)
+    \item \textbf{Compiler:} g++
+\end{itemize}
+
+% ============================================================
+\section{Compilation and Execution}
+% ============================================================
+
+All code was compiled and run via the command line. A \texttt{Makefile} was used for compilation:
+
+\begin{lstlisting}[language=make]
+CXX = g++
+CXXFLAGS = -O3 -fopenmp
+solver: *.cpp
+    $(CXX) $(CXXFLAGS) -o solver *.cpp
+\end{lstlisting}
+
+Serial runs used \texttt{OMP\_NUM\_THREADS=1 ./solver}, and parallel runs used \texttt{OMP\_NUM\_THREADS=16 ./solver} (all available threads). Additionally, runs with \texttt{OMP\_NUM\_THREADS=4} were included, as benchmarking revealed 4 threads to be the optimal thread count for this bandwidth-bound workload---beyond 4 threads the memory bus is saturated and additional threads only add synchronization overhead.
+
+I modified the write operation to take in a command line arguement so that I could manually specify when it should write (i.e. only when I'm comparing it with the original).
+Correctness was verified by running with image output enabled (\texttt{./solver write}) and comparing the generated \texttt{.pgm} files against reference output using \texttt{diff}.
+
+The Makefile can be used for every operation specified throughout.
+
+% ============================================================
+\section{Task 1: Timing Individual Kernels}
+% ============================================================
+
+Each kernel call within the Conjugate Gradients loop was instrumented using the \texttt{Timer} class. Separate \texttt{Timer} objects were created for each kernel invocation, defined in \texttt{main.cpp} with corresponding \texttt{extern} declarations in \texttt{ConjugateGradients.cpp}. Inside the loop, \texttt{Restart()} and \texttt{Pause()} were used to accumulate time across all iterations, and \texttt{Print()} was called at termination to report cumulative times.
+
+\subsection{Original (Unmerged) Kernel Timings}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+ComputeLaplacian (Line 6)   & 2164.00 & 2129.33 & 1095.20 \\
+InnerProduct (Line 6)       & 2198.77 & 1030.79 & 728.23 \\
+Saxpy (Line 8)              & 1651.85 & 2261.27 & 1707.63 \\
+Norm (Line 8)               & 3850.19 & 1001.93 & 1074.17 \\
+Saxpy (Line 9/12)           & 7.46 & 23.89 & 7.72 \\
+Copy (Line 13)              & 1367.66 & 1652.67 & 741.17 \\
+InnerProduct (Line 13)      & 2131.50 & 1616.55 & 734.57 \\
+Saxpy \#1 (Line 16)         & 1587.47 & 2570.79 & 1669.14 \\
+Saxpy \#2 (Line 16)         & 1563.14 & 1851.72 & 1646.79 \\
+\midrule
+\textbf{Sum of kernels}     & 16522.04 & 14138.94 & 9404.62 \\
+\textbf{Total CG time}      & 16623.00 & 14190.50 & 9445.54 \\
+\bottomrule
+\end{tabular}
+\caption{Cumulative kernel timings for the original (unmerged) implementation.}
+\end{table}
+
+% ============================================================
+\section{Task 2: Merged Kernels}
+% ============================================================
+
+Four kernel merges were implemented, each in a separate \texttt{.h}/\texttt{.cpp} pair included in the project via \texttt{\#include} in \texttt{ConjugateGradients.cpp}.
+
+\begin{itemize}
+    \item \textbf{LaplacianInnerProduct (Line 6):} Merged \texttt{ComputeLaplacian(p, z)} and \texttt{InnerProduct(p, z)} into one loop, eliminating a re-read of both arrays. Implemented in \texttt{LaplacianInnerProduct.cpp/.h}.
+
+    \item \textbf{SaxpyNorm (Line 8):} Merged \texttt{Saxpy(z, r, r, -alpha)} and \texttt{Norm(r)} into one loop with \texttt{reduction(max:result)}. Specialized to write back to the input array directly. Implemented in \texttt{SaxpyNorm.cpp/.h}.
+
+    \item \textbf{Copy + InnerProduct simplification (Line 13):} Since \texttt{Copy(r, z)} makes \texttt{z} identical to \texttt{r}, the subsequent \texttt{InnerProduct(z, r)} was replaced with \texttt{InnerProduct(r, r)}, eliminating the \texttt{Copy} entirely.
+
+    \item \textbf{DoubleSaxpy (Line 16):} Merged two consecutive \texttt{Saxpy} calls that both read \texttt{p} into a single loop, reading \texttt{p} once. Implemented in \texttt{DoubleSaxpy.cpp/.h}.
+\end{itemize}
+
+\subsection{Merged Kernel Timings}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Kernel} & \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+LaplacianInnerProduct (Line 6)  & 6260.29 & 3325.52 & 1814.52 \\
+SaxpyNorm (Line 8)              & 5057.30 & 1795.72 & 1468.29 \\
+Saxpy (Line 9/12)               & 7.52 & 7.05 & 3.97 \\
+InnerProduct (Line 13)          & 2057.81 & 903.27 & 585.41 \\
+DoubleSaxpy (Line 16)           & 2742.14 & 2047.74 & 1536.80 \\
+\midrule
+\textbf{Sum of kernels}         & 16125.06 & 8079.30 & 5408.99 \\
+\textbf{Total CG time}          & 16222.70 & 8132.24 & 5439.59 \\
+\bottomrule
+\end{tabular}
+\caption{Cumulative kernel timings for the merged implementation.}
+\end{table}
+
+\subsection{Comparison}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+& \textbf{1 Thread (ms)} & \textbf{16 Threads (ms)} & \textbf{4 Threads (ms)} \\
+\midrule
+Original total CG time  & 16623.00 & 14190.50 & 9445.54 \\
+Merged total CG time    & 16222.70 & 8132.24 & 5439.59 \\
+Improvement             & 2.4\% & 42.7\% & 42.4\% \\
+\bottomrule
+\end{tabular}
+\caption{Overall performance comparison.}
+\end{table}
+
+% ============================================================
+\section{Observations}
+% ============================================================
+
+\begin{itemize}
+    \item What I found most interesting was that there is virtually no difference in the ConjugateGradients runtime for the single-threaded version. This is because on a single thread, the extra memory pass is cheap as there will be no thrashing and the array remains in the cache. With multiple threads, there is cache contention resulting in data eviction and refetching.
+    \item On the original version, Saxpy did not use pragma for parallelization and this resulted in a worse runtime when forcing multithreading and running it. After addressing this and using it in the merged versions, there are significant improvements to this.
+    \item 4 threads consistently outperformed 16 threads across both versions. Since the workload is memory bandwidth bound, 4 threads are sufficient to saturate the memory bus; additional threads only add synchronization overhead with no bandwidth left to exploit.
+        
+\end{itemize}
+
+\end{document}
